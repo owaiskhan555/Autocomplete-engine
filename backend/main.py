@@ -1,5 +1,5 @@
 from __future__ import annotations
-
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -29,10 +29,17 @@ app = FastAPI(
     version="1.0.0",
     lifespan=lifespan,
 )
-
+default_origins = [
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "https://autocomplete-engine-snowy.vercel.app",
+]
+extra_origins = [
+    o.strip() for o in os.getenv("ALLOWED_ORIGINS", "").split(",") if o.strip()
+]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_origins=default_origins + extra_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
