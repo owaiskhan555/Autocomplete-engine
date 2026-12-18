@@ -1,44 +1,42 @@
 import type {
   BenchmarkResponse,
-  ClearCacheResponse,
+  CacheMutationResponse,
+  InsertResponse,
   InspectResponse,
-  InsertTermResponse,
-  ResizeCacheResponse,
   SearchResponse,
-  SelectTermResponse,
+  SelectResponse,
 } from "./types";
 
 const API_BASE =
-  process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://127.0.0.1:8000";
+  process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/+$/, "") ||
+  "http://127.0.0.1:8000";
 
-async function request<T>(
-  path: string,
-  init?: RequestInit
-): Promise<T> {
-  const response = await fetch(`${API_BASE}${path}`, {
+async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
     ...init,
+    cache: "no-store",
     headers: {
       "Content-Type": "application/json",
-      ...init?.headers,
+      ...(init?.headers ?? {}),
     },
   });
 
-  if (!response.ok) {
-    let detail = `Request failed (${response.status})`;
+  if (!res.ok) {
+    let message = `Request failed (${res.status})`;
     try {
-      const payload = (await response.json()) as { detail?: string };
-      if (payload.detail) detail = payload.detail;
+      const body = (await res.json()) as { detail?: string };
+      if (body?.detail) message = body.detail;
     } catch {
-      // Keep the HTTP status message when the response has no JSON body.
+      // Keep fallback message
     }
-    throw new Error(detail);
+    throw new Error(message);
   }
 
-  return (await response.json()) as T;
+  return (await res.json()) as T;
 }
 
 export async function inspectEngine(): Promise<InspectResponse> {
-  return request<InspectResponse>("/api/inspect");
+  return requestJson<InspectResponse>("/api/inspect");
 }
 
 export async function searchPrefix(
@@ -47,20 +45,23 @@ export async function searchPrefix(
   compare: boolean,
   signal?: AbortSignal
 ): Promise<{ data: SearchResponse; rttMs: number }> {
-  const started = performance.now();
   const params = new URLSearchParams({
     q: query,
     k: String(k),
     compare: String(compare),
   });
-  const data = await request<SearchResponse>(`/api/search?${params}`, {
+
+  const t0 = performance.now();
+  const data = await requestJson<SearchResponse>(`/api/search?${params.toString()}`, {
     signal,
   });
-  return { data, rttMs: performance.now() - started };
+  const rttMs = Math.max(0, performance.now() - t0);
+
+  return { data, rttMs };
 }
 
-export async function selectTerm(term: string): Promise<SelectTermResponse> {
-  return request<SelectTermResponse>("/api/select", {
+export async function selectTerm(term: string): Promise<SelectResponse> {
+  return requestJson<SelectResponse>("/api/select", {
     method: "POST",
     body: JSON.stringify({ term }),
   });
@@ -69,32 +70,27 @@ export async function selectTerm(term: string): Promise<SelectTermResponse> {
 export async function insertTerm(
   term: string,
   frequency: number
-): Promise<InsertTermResponse> {
-  return request<InsertTermResponse>("/api/insert", {
+): Promise<InsertResponse> {
+  return requestJson<InsertResponse>("/api/insert", {
     method: "POST",
     body: JSON.stringify({ term, frequency }),
   });
 }
 
-export async function clearCache(): Promise<ClearCacheResponse> {
-  return request<ClearCacheResponse>("/api/cache/clear", {
+export async function clearCache(): Promise<CacheMutationResponse> {
+  return requestJson<CacheMutationResponse>("/api/cache/clear", {
     method: "POST",
   });
 }
 
-export async function resizeCache(
-  capacity: number
-): Promise<ResizeCacheResponse> {
-  return request<ResizeCacheResponse>("/api/cache/capacity", {
+export async function resizeCache(capacity: number): Promise<CacheMutationResponse> {
+  return requestJson<CacheMutationResponse>("/api/cache/capacity", {
     method: "PATCH",
     body: JSON.stringify({ capacity }),
   });
 }
 
-export async function runBenchmark(
-  k: number
-): Promise<BenchmarkResponse> {
-  return request<BenchmarkResponse>(
-    `/api/benchmark?k=${encodeURIComponent(String(k))}`
-  );
+export async function runBenchmark(k: number): Promise<BenchmarkResponse> {
+  const params = new URLSearchParams({ k: String(k) });
+  return requestJson<BenchmarkResponse>(`/api/benchmark?${params.toString()}`);
 }

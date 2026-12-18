@@ -1,27 +1,6 @@
-export interface SearchResult {
+export interface SuggestionItem {
   term: string;
   frequency: number;
-}
-
-export interface BruteForceResult {
-  results: SearchResult[];
-  items_scanned: number;
-  matches_found: number;
-  compute_time_ns: number;
-  compute_time_us: number;
-  compute_time_ms: number;
-}
-
-export interface EngineStats {
-  word_count: number;
-  trie_nodes: number;
-  cache_size: number;
-  cache_capacity: number;
-  cache_hits: number;
-  cache_misses: number;
-  cache_evictions: number;
-  cache_invalidations: number;
-  hit_ratio: number;
 }
 
 export interface CacheNodeSnapshot {
@@ -36,22 +15,43 @@ export interface CacheNodeSnapshot {
   is_lru: boolean;
 }
 
+export interface EngineStats {
+  word_count: number;
+  trie_nodes: number;
+  cache_size: number;
+  cache_capacity: number;
+  cache_hits: number;
+  cache_misses: number;
+  cache_evictions: number;
+  cache_invalidations: number;
+  hit_ratio: number;
+}
+
 export interface LogEntry {
   timestamp: string;
-  event: string;
+  event: "BOOT" | "HIT" | "MISS" | "BOOST" | "INSERT" | "CLEAR" | "RESIZE" | string;
   prefix: string;
   k: number;
   compute_us: number;
   ops_trace: string;
-  evicted: string | null;
+  evicted?: string | null;
+}
+
+export interface BruteForceResult {
+  results: SuggestionItem[];
+  items_scanned: number;
+  matches_found: number;
+  compute_time_ns: number;
+  compute_time_us: number;
+  compute_time_ms: number;
 }
 
 export interface SearchResponse {
   query: string;
   normalized_prefix: string;
   k: number;
-  cache_status: "HIT" | "MISS" | "IDLE";
-  results: SearchResult[];
+  cache_status: "IDLE" | "HIT" | "MISS";
+  results: SuggestionItem[];
   compute_time_ns: number;
   compute_time_us: number;
   compute_time_ms: number;
@@ -76,7 +76,7 @@ export interface InspectResponse {
   root_next_chars: string[];
 }
 
-export interface SelectTermResponse {
+export interface SelectResponse {
   term: string;
   new_frequency: number;
   is_new: boolean;
@@ -87,7 +87,7 @@ export interface SelectTermResponse {
   recent_logs: LogEntry[];
 }
 
-export interface InsertTermResponse {
+export interface InsertResponse {
   term: string;
   frequency: number;
   is_new: boolean;
@@ -98,14 +98,8 @@ export interface InsertTermResponse {
   recent_logs: LogEntry[];
 }
 
-export interface ClearCacheResponse {
-  cache_snapshot: CacheNodeSnapshot[];
-  stats: EngineStats;
-  recent_logs: LogEntry[];
-}
-
-export interface ResizeCacheResponse {
-  evicted_keys: string[];
+export interface CacheMutationResponse {
+  evicted_keys?: string[];
   cache_snapshot: CacheNodeSnapshot[];
   stats: EngineStats;
   recent_logs: LogEntry[];

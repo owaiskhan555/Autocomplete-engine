@@ -2,63 +2,93 @@ from __future__ import annotations
 
 
 class MinHeap:
-    """Keep the best ``capacity`` (term, frequency) pairs using a worst-first heap."""
+    """
+    From-scratch binary Min-Heap bounded to size k.
+    Root (index 0) always holds the weakest item inside the current Top-k set:
+      - lower frequency is worse
+      - on equal frequency, lexicographically greater term is worse
+    """
 
     def __init__(self, capacity: int) -> None:
-        if capacity < 1:
-            raise ValueError("Heap capacity must be at least 1.")
-        self.capacity = capacity
-        self._items: list[tuple[str, int]] = []
-        self.comparisons = 0
+        self.capacity: int = max(0, capacity)
+        self._heap: list[tuple[int, str]] = []
+        self.comparisons: int = 0
 
     @staticmethod
-    def _worse(left: tuple[str, int], right: tuple[str, int]) -> bool:
-        """Return whether left ranks below right (lower frequency, then reverse alpha)."""
-        return left[1] < right[1] or (
-            left[1] == right[1] and left[0] > right[0]
-        )
+    def _is_worse(a: tuple[int, str], b: tuple[int, str]) -> bool:
+        if a[0] != b[0]:
+            return a[0] < b[0]
+        return a[1] > b[1]
 
     def _sift_up(self, index: int) -> None:
         while index > 0:
             parent = (index - 1) // 2
             self.comparisons += 1
-            if not self._worse(self._items[index], self._items[parent]):
+            if self._is_worse(self._heap[index], self._heap[parent]):
+                self._heap[index], self._heap[parent] = (
+                    self._heap[parent],
+                    self._heap[index],
+                )
+                index = parent
+            else:
                 break
-            self._items[index], self._items[parent] = self._items[parent], self._items[index]
-            index = parent
 
     def _sift_down(self, index: int) -> None:
-        size = len(self._items)
+        size = len(self._heap)
         while True:
             worst = index
             left = 2 * index + 1
-            right = left + 1
+            right = 2 * index + 2
+
             if left < size:
                 self.comparisons += 1
-                if self._worse(self._items[left], self._items[worst]):
+                if self._is_worse(self._heap[left], self._heap[worst]):
                     worst = left
             if right < size:
                 self.comparisons += 1
-                if self._worse(self._items[right], self._items[worst]):
+                if self._is_worse(self._heap[right], self._heap[worst]):
                     worst = right
-            if worst == index:
-                return
-            self._items[index], self._items[worst] = self._items[worst], self._items[index]
-            index = worst
 
-    def offer(self, term: str, frequency: int) -> None:
-        """Add a candidate, retaining only the highest-ranked entries."""
-        candidate = (term, frequency)
-        if len(self._items) < self.capacity:
-            self._items.append(candidate)
-            self._sift_up(len(self._items) - 1)
+            if worst != index:
+                self._heap[index], self._heap[worst] = (
+                    self._heap[worst],
+                    self._heap[index],
+                )
+                index = worst
+            else:
+                break
+
+    def push_top_k(self, frequency: int, term: str) -> None:
+        """Offer a candidate (frequency, term) in O(log k) worst-case time."""
+        if self.capacity == 0:
+            return
+        candidate = (frequency, term)
+        if len(self._heap) < self.capacity:
+            self._heap.append(candidate)
+            self._sift_up(len(self._heap) - 1)
             return
 
         self.comparisons += 1
-        if self._worse(self._items[0], candidate):
-            self._items[0] = candidate
+        if self._is_worse(self._heap[0], candidate):
+            self._heap[0] = candidate
             self._sift_down(0)
 
-    def sorted_items(self) -> list[tuple[str, int]]:
-        """Return retained candidates by descending frequency, then ascending term."""
-        return sorted(self._items, key=lambda item: (-item[1], item[0]))
+    def _pop(self) -> tuple[int, str]:
+        root = self._heap[0]
+        last = self._heap.pop()
+        if self._heap:
+            self._heap[0] = last
+            self._sift_down(0)
+        return root
+
+    def extract_descending(self) -> list[dict[str, str | int]]:
+        """
+        Return Top-k results ordered best-first (highest frequency, alphabetical ties)
+        without calling Python's .sort(). O(k log k).
+        """
+        ordered: list[dict[str, str | int]] = []
+        while self._heap:
+            freq, term = self._pop()
+            ordered.append({"term": term, "frequency": freq})
+        ordered.reverse()
+        return ordered

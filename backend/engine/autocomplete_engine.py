@@ -414,15 +414,7 @@ class AutocompleteEngine:
             t0 = time.perf_counter_ns()
             res = self.trie.collect_top_k(prefix, k)
             trie_ns = time.perf_counter_ns() - t0
-            temp_cache.put(
-                f"{prefix}|{k}",
-                prefix,
-                k,
-                {
-                    "results": res["results"],
-                    "next_chars": res["next_chars"],
-                },
-            )
+            temp_cache.put(f"{prefix}|{k}", prefix, k, res["results"])
 
             # 2) Warm LRU Cache Hit
             t1 = time.perf_counter_ns()

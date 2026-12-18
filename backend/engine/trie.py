@@ -1,135 +1,134 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from typing import Any
 
 from .min_heap import MinHeap
 
 
-def normalize_term(term: str) -> str:
-    """Normalize a query term to lowercase with single internal spaces."""
-    return " ".join(term.lower().split())
+def normalize_term(raw: str) -> str:
+    return " ".join(raw.strip().lower().split())
 
 
-def normalize_prefix(prefix: str) -> str:
-    """Normalize a search prefix using the same rules as stored terms."""
-    return normalize_term(prefix)
+def normalize_prefix(raw: str) -> str:
+    lowered = raw.lower()
+    had_trailing_space = lowered.endswith(" ") and len(lowered.strip()) > 0
+    collapsed = " ".join(lowered.split())
+    return f"{collapsed} " if had_trailing_space else collapsed
 
 
-@dataclass(slots=True)
 class TrieNode:
-    children: dict[str, TrieNode] = field(default_factory=dict)
-    frequency: int | None = None
+    """Single character node inside the Prefix Trie."""
+
+    __slots__ = ("children", "is_end", "frequency", "term")
+
+    def __init__(self) -> None:
+        self.children: dict[str, TrieNode] = {}
+        self.is_end: bool = False
+        self.frequency: int = 0
+        self.term: str | None = None
 
 
 class PrefixTrie:
-    """Character trie supporting frequency updates and top-k prefix searches."""
+    """
+    From-scratch Prefix Trie supporting:
+      - O(L) insert & frequency boost
+      - O(P) prefix lookup
+      - O(S + M log k) subtree collection into a bounded MinHeap
+    """
 
     def __init__(self) -> None:
         self.root = TrieNode()
-        self.node_count = 1
-        self.word_count = 0
+        self.node_count: int = 1
+        self.word_count: int = 0
 
     def insert(
         self,
-        term: str,
-        frequency: int,
+        raw_term: str,
+        frequency: int = 1,
         additive: bool = False,
     ) -> tuple[str, int, bool]:
-        clean = normalize_term(term)
-        if not clean:
+        """Insert a term or update/increment its frequency. Returns (term, new_freq, is_new)."""
+        term = normalize_term(raw_term)
+        if not term:
             return "", 0, False
-        if frequency < 1:
-            raise ValueError("Frequency must be at least 1.")
 
-        node = self.root
-        for char in clean:
-            child = node.children.get(char)
+        curr = self.root
+        for ch in term:
+            child = curr.children.get(ch)
             if child is None:
                 child = TrieNode()
-                node.children[char] = child
+                curr.children[ch] = child
                 self.node_count += 1
-            node = child
+            curr = child
 
-        is_new = node.frequency is None
-        if is_new:
-            self.word_count += 1
-            node.frequency = frequency
-        elif additive:
-            node.frequency += frequency
+        if curr.is_end:
+            curr.frequency = (curr.frequency + frequency) if additive else frequency
+            is_new = False
         else:
-            node.frequency = frequency
-        return clean, node.frequency, is_new
+            curr.is_end = True
+            curr.term = term
+            curr.frequency = max(1, frequency)
+            self.word_count += 1
+            is_new = True
 
-    def increment_frequency(self, term: str, delta: int = 1) -> tuple[str, int, bool]:
-        clean = normalize_term(term)
-        if not clean:
-            return "", 0, False
-        if delta < 1:
-            raise ValueError("Frequency increment must be at least 1.")
+        return term, curr.frequency, is_new
 
-        node = self.root
-        for char in clean:
-            child = node.children.get(char)
+    def increment_frequency(self, raw_term: str, delta: int = 1) -> tuple[str, int, bool]:
+        """Boost a term's search frequency by delta (inserts if not yet present)."""
+        return self.insert(raw_term, frequency=delta, additive=True)
+
+    def find_prefix_node(self, prefix: str) -> tuple[TrieNode | None, list[str]]:
+        """Walk character-by-character along prefix. O(P)."""
+        curr = self.root
+        walked: list[str] = []
+        for ch in prefix:
+            child = curr.children.get(ch)
             if child is None:
-                child = TrieNode()
-                node.children[char] = child
-                self.node_count += 1
-            node = child
-
-        is_new = node.frequency is None
-        if is_new:
-            self.word_count += 1
-            node.frequency = delta
-        else:
-            node.frequency += delta
-        return clean, node.frequency, is_new
+                return None, walked
+            walked.append(ch)
+            curr = child
+        return curr, walked
 
     def collect_top_k(self, prefix: str, k: int) -> dict[str, Any]:
-        clean_prefix = normalize_prefix(prefix)
-        node = self.root
-        path: list[str] = []
-        for char in clean_prefix:
-            child = node.children.get(char)
-            if child is None:
-                path.append(char)
-                return {
-                    "found": False,
-                    "results": [],
-                    "next_chars": [],
-                    "path": path,
-                    "nodes_visited": 0,
-                    "candidates_scanned": 0,
-                    "heap_comparisons": 0,
-                }
-            node = child
-            path.append(char)
+        """
+        Walk to prefix node in O(P), traverse matching subtree with iterative DFS,
+        and rank matches via a bounded MinHeap of size k.
+        """
+        start_node, walked_path = self.find_prefix_node(prefix)
+        if start_node is None:
+            return {
+                "found": False,
+                "results": [],
+                "path": walked_path,
+                "next_chars": [],
+                "nodes_visited": len(walked_path),
+                "candidates_scanned": 0,
+                "heap_comparisons": 0,
+            }
 
-        next_chars = sorted(node.children)[:12]
-        heap = MinHeap(capacity=max(1, k))
-        stack: list[tuple[TrieNode, str]] = [(node, clean_prefix)]
-        nodes_visited = 0
+        next_chars = sorted(start_node.children.keys())[:12]
+        heap = MinHeap(capacity=k)
+
+        # Iterative DFS avoids recursion overhead and stack overflow on deep words.
+        stack: list[TrieNode] = [start_node]
+        subtree_nodes = 0
         candidates_scanned = 0
 
         while stack:
-            current, current_term = stack.pop()
-            nodes_visited += 1
-            if current.frequency is not None:
+            node = stack.pop()
+            subtree_nodes += 1
+            if node.is_end and node.term is not None:
                 candidates_scanned += 1
-                heap.offer(current_term, current.frequency)
-            for char in sorted(current.children, reverse=True):
-                stack.append((current.children[char], current_term + char))
+                heap.push_top_k(node.frequency, node.term)
+            if node.children:
+                stack.extend(node.children.values())
 
-        results = [
-            {"term": term, "frequency": frequency}
-            for term, frequency in heap.sorted_items()
-        ]
         return {
             "found": True,
-            "results": results,
+            "results": heap.extract_descending(),
+            "path": walked_path,
             "next_chars": next_chars,
-            "path": path,
-            "nodes_visited": nodes_visited,
+            "nodes_visited": len(walked_path) + max(0, subtree_nodes - 1),
             "candidates_scanned": candidates_scanned,
             "heap_comparisons": heap.comparisons,
         }
